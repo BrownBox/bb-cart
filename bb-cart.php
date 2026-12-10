@@ -1138,6 +1138,9 @@ function bb_cart_post_purchase_actions($entry, $form){
 			if (in_array(strtolower($payment_method), array('direct debit', 'paypal')) || strtotime($transaction_date) > strtotime(current_time('mysql'))) {
 				$payment_complete = false;
 			}
+			if ($payment_complete && bb_cart_gateway_completes_payment_later($entry, $form)) {
+				$payment_complete = false;
+			}
 			$payment_complete = apply_filters('bb_cart_payment_complete', $payment_complete, $payment_method, $transaction_date, $cart_items);
 			if ($payment_complete) {
 				$post_status = 'publish';
@@ -1734,6 +1737,113 @@ function bb_cart_paypal_line_items($query_string, $form, $entry, $feed, $submiss
 	}
 	$query_string = '&'.http_build_query($query);
 	return $query_string;
+}
+
+/**
+ * Whether the gateway takes this entry's payment after the entry is saved, so the transaction can't be treated as paid at submission.
+ * From Gravity Forms Stripe 7.0, the Payment Element and Card Element save the entry first and confirm the card in the browser afterwards.
+ * A spam entry is never sent to the gateway at all.
+ * Only one-off payments: a subscription is reported through other payment actions, which don't complete the transaction yet.
+ * @param array $entry
+ * @param array $form
+ * @return boolean
+ */
+function bb_cart_gateway_completes_payment_later($entry, $form) {
+	if ('spam' == rgar($entry, 'status')) {
+		return true;
+	}
+	if (!function_exists('gf_stripe') || !gf_stripe()->has_stripe_card_field($form) || in_array(rgar($entry, 'payment_status'), array('Paid', 'Active'))) {
+		return false;
+	}
+	$feed = gf_stripe()->get_payment_feed($entry, $form);
+	return !empty($feed) && 'product' == rgars($feed, 'meta/transactionType') && !gf_stripe()->is_stripe_checkout_enabled();
+}
+
+/**
+ * Stripe refuses a payment whose description is longer than 1000 characters, and Gravity Forms Stripe lists every product name in it,
+ * so a large cart could never be paid. Keep the entry ID and as many product names as fit, and say how many more there are.
+ * @param string $description
+ * @param array $strings The entry ID and products parts of the description
+ * @param array $entry
+ * @param array $submission_data
+ * @param array $feed
+ * @return string
+ */
+add_filter('gform_stripe_charge_description', 'bb_cart_stripe_charge_description', 10, 5);
+function bb_cart_stripe_charge_description($description, $strings, $entry, $submission_data, $feed) {
+	$limit = 1000;
+	if (mb_strlen($description) <= $limit) {
+		return $description;
+	}
+	$names = wp_list_pluck((array)rgar($submission_data, 'line_items'), 'name');
+	$prefix = !empty($strings['entry_id']) ? $strings['entry_id'].', ' : '';
+	for ($count = count($names) - 1; $count > 0; $count--) {
+		$short = $prefix.'Products: '.implode(', ', array_slice($names, 0, $count)).sprintf(' and %d more', count($names) - $count);
+		if (mb_strlen($short) <= $limit) {
+			return $short;
+		}
+	}
+	return mb_substr($description, 0, $limit - 3).'...';
+}
+
+/**
+ * A retried card payment arrives as a new entry, after the first attempt has already emptied the cart.
+ * Point the first attempt's transaction at the new entry, so the payment completes the original transaction and order instead of leaving nothing to complete.
+ * @param array $entry
+ * @param array $form
+ */
+add_action('gform_after_submission', 'bb_cart_adopt_retried_payment', 98, 2);
+function bb_cart_adopt_retried_payment($entry, $form) {
+	if (!bb_cart_is_checkout_form($form) || bb_cart_total_price() > 0) {
+		return;
+	}
+	$failed_entries = json_decode(stripslashes((string)rgpost('stripe_failed_entries')), true);
+	if (empty($failed_entries) || !is_array($failed_entries)) {
+		return;
+	}
+	$transaction = bb_cart_get_transaction_from_entry((int)end($failed_entries));
+	if ($transaction instanceof WP_Post && 'draft' == $transaction->post_status && !get_post_meta($transaction->ID, 'bb_cart_retry_entry_id', true)) {
+		update_post_meta($transaction->ID, 'bb_cart_retry_entry_id', $entry['id']);
+		update_post_meta($transaction->ID, 'gf_entry_id', $entry['id']);
+	}
+}
+
+/**
+ * Complete the transaction and its WooCommerce order once Stripe reports the payment, for payments taken after submission.
+ * Stripe Checkout is completed by bb_cart_complete_stripe_checkout_transaction() instead.
+ * @param array $entry
+ * @param array $action
+ */
+add_action('gform_post_payment_completed', 'bb_cart_complete_transaction_after_stripe_payment', 10, 2);
+function bb_cart_complete_transaction_after_stripe_payment($entry, $action) {
+	if ('gravityformsstripe' != gform_get_meta($entry['id'], 'payment_gateway')) {
+		return;
+	}
+	$transaction = bb_cart_get_transaction_from_entry($entry['id']);
+	if ($transaction instanceof WP_Post) {
+		bb_cart_complete_pending_transaction($transaction->ID, current_time('mysql'), GFAPI::get_entry($entry['id']));
+	}
+}
+
+/**
+ * Mark the WooCommerce order failed when Stripe reports a failed payment.
+ * The transaction stays in draft, because the customer can retry on the same page and complete it (see bb_cart_adopt_retried_payment()).
+ * @param array $entry
+ * @param array $action
+ */
+add_action('gform_post_payment_action', 'bb_cart_fail_order_after_stripe_payment', 10, 2);
+function bb_cart_fail_order_after_stripe_payment($entry, $action) {
+	if ('fail_payment' != rgar($action, 'type') || 'gravityformsstripe' != gform_get_meta($entry['id'], 'payment_gateway')) {
+		return;
+	}
+	$transaction = bb_cart_get_transaction_from_entry($entry['id']);
+	if (!$transaction instanceof WP_Post || 'publish' == $transaction->post_status) {
+		return;
+	}
+	$order = wc_get_order(get_post_meta($transaction->ID, 'woocommerce_order_id', true));
+	if ($order instanceof WC_Order && $order->has_status('pending')) {
+		$order->update_status('failed', wp_strip_all_tags(rgar($action, 'note')));
+	}
 }
 
 add_action('gform_stripe_fulfillment', 'bb_cart_complete_stripe_checkout_transaction', 10, 4);
