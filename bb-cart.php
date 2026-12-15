@@ -2,7 +2,7 @@
 /**
  * Plugin Name: BB Cart
  * Description: A cart system for Gravity Forms. Includes session and checkout functionality, transaction tracking and reporting.
- * Version: 3.8.33
+ * Version: 3.8.34
  * Requires at least: 5.3
  * Requires PHP: 5.6
  * Author: Spark Web Solutions
@@ -11,7 +11,7 @@
 
 define('BB_CART_DIR', plugin_dir_path(__FILE__));
 define('BB_CART_URL', plugin_dir_url(__FILE__));
-define('BB_CART_VERSION', '3.8.33');
+define('BB_CART_VERSION', '3.8.34');
 
 require_once(BB_CART_DIR.'time.php');
 require_once(BB_CART_DIR.'ia/cpt_.php');
@@ -37,6 +37,18 @@ require_once(BB_CART_DIR.'admin/offline-email-receipts.php');
 require_once(BB_CART_DIR.'admin/bbconnect.php');
 require_once(BB_CART_DIR.'admin/recovery.php');
 // require_once(BB_CART_DIR.'demo/config.class.php');
+
+/**
+ * A transaction is never nested under another, so its mirror taxonomy's hierarchy is always empty.
+ * Without this, WordPress rebuilds that hierarchy after every term change (each transaction save makes or updates one)
+ * by loading every transaction term in a single query, which grows with each donation until the host kills it.
+ * @param mixed $value
+ * @return array
+ */
+add_filter('pre_option_transaction_children', 'bb_cart_transaction_term_hierarchy');
+function bb_cart_transaction_term_hierarchy($value) {
+	return array();
+}
 
 require_once(BB_CART_DIR.'admin/updates.php');
 if (is_admin()) {
