@@ -2,7 +2,7 @@
 /**
  * Plugin Name: BB Cart
  * Description: A cart system for Gravity Forms. Includes session and checkout functionality, transaction tracking and reporting.
- * Version: 3.8.34
+ * Version: 3.8.35
  * Requires at least: 5.3
  * Requires PHP: 5.6
  * Author: Spark Web Solutions
@@ -11,7 +11,7 @@
 
 define('BB_CART_DIR', plugin_dir_path(__FILE__));
 define('BB_CART_URL', plugin_dir_url(__FILE__));
-define('BB_CART_VERSION', '3.8.34');
+define('BB_CART_VERSION', '3.8.35');
 
 require_once(BB_CART_DIR.'time.php');
 require_once(BB_CART_DIR.'ia/cpt_.php');
@@ -657,6 +657,10 @@ function bb_cart_check_for_cart_additions($entry, $form){
 		$products = GFCommon::get_product_fields($form, $entry);
 		foreach ($products['products'] as $product_id => $product) {
 			if (array_key_exists($product_id, $click_array_labels) && $product['name'] == $click_array_labels[$product_id]) {
+				continue;
+			}
+			// On a form that is also a checkout form, the product info lists the items already in the cart (marked by the product info filter below), so they aren't added again
+			if (!empty($product['bb_cart_item'])) {
 				continue;
 			}
 			$old_quantity = $quantity;
@@ -2214,6 +2218,26 @@ function bb_cart_gfpdf_pdf_html_output($html, $form, $entry, $settings, $Helper_
 	return $html;
 }
 
+// Once a checkout entry has a transaction, the transaction's line items are what was charged, so they are the entry's order lines.
+// This runs after other product info filters, so a line another plugin adds for an amount the transaction already holds isn't listed twice.
+// Amounts charged at submission aren't affected, as the transaction is only created after the payment is processed.
+add_filter('gform_product_info', 'bb_cart_gf_product_info_from_transaction', 20, 3);
+function bb_cart_gf_product_info_from_transaction($product_info, $form, $entry) {
+	if (!bb_cart_is_checkout_form($form) || empty($entry['id'])) {
+		return $product_info;
+	}
+	// Gravity Forms 2.9+ submits AJAX-enabled forms through admin-ajax.php, where is_admin() is true
+	$use_cart = !is_admin() || (wp_doing_ajax() && 'gform_submit_form' == rgar($_REQUEST, 'action'));
+	if ($use_cart && !empty($_SESSION[BB_CART_SESSION_ITEM])) {
+		return $product_info;
+	}
+	$transaction_info = bb_cart_gf_product_info(array(), $form, $entry);
+	if (empty($transaction_info['products'])) {
+		return $product_info;
+	}
+	return $transaction_info;
+}
+
 add_filter('gform_product_info', 'bb_cart_gf_product_info', 10, 3);
 function bb_cart_gf_product_info($product_info, $form, $entry) {
 	if (!bb_cart_is_checkout_form($form)) {
@@ -2232,6 +2256,7 @@ function bb_cart_gf_product_info($product_info, $form, $entry) {
 								'name' => $product['label'],
 								'price' => $product['price']/100,
 								'quantity' => $product['quantity'],
+								'bb_cart_item' => true,
 						);
 					}
 					break;
@@ -2241,6 +2266,7 @@ function bb_cart_gf_product_info($product_info, $form, $entry) {
 								'name' => $event['label'],
 								'price' => $event['price']/$event['quantity'],
 								'quantity' => $event['quantity'],
+								'bb_cart_item' => true,
 						);
 					}
 					break;
@@ -2251,6 +2277,7 @@ function bb_cart_gf_product_info($product_info, $form, $entry) {
 								'price' => $item['price']/100,
 								'quantity' => $item['quantity'],
 								'description' => $item['donation_for'],
+								'bb_cart_item' => true,
 						);
 					}
 					break;
