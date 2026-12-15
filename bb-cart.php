@@ -2,7 +2,7 @@
 /**
  * Plugin Name: BB Cart
  * Description: A cart system for Gravity Forms. Includes session and checkout functionality, transaction tracking and reporting.
- * Version: 3.8.32
+ * Version: 3.8.33
  * Requires at least: 5.3
  * Requires PHP: 5.6
  * Author: Spark Web Solutions
@@ -11,7 +11,7 @@
 
 define('BB_CART_DIR', plugin_dir_path(__FILE__));
 define('BB_CART_URL', plugin_dir_url(__FILE__));
-define('BB_CART_VERSION', '3.8.32');
+define('BB_CART_VERSION', '3.8.33');
 
 require_once(BB_CART_DIR.'time.php');
 require_once(BB_CART_DIR.'ia/cpt_.php');
@@ -632,8 +632,21 @@ function bb_cart_check_for_cart_additions($entry, $form){
 		}
 
 		global $blog_id;
+
+		// Click array amounts are added from the entry further down, where they get the cart's label and fund code.
+		// BB Click Array can also list the same amount in the product info, keyed by its field ID, so that line is skipped here to count it once.
+		$click_array_labels = array();
+		foreach ($form['fields'] as $field) {
+			if ($field->type == 'bb_click_array') {
+				$click_array_labels[$field->id] = $field->label;
+			}
+		}
+
 		$products = GFCommon::get_product_fields($form, $entry);
-		foreach ($products['products'] as $product) {
+		foreach ($products['products'] as $product_id => $product) {
+			if (array_key_exists($product_id, $click_array_labels) && $product['name'] == $click_array_labels[$product_id]) {
+				continue;
+			}
 			$old_quantity = $quantity;
 			$old_label = $label;
 
