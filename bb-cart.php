@@ -2,7 +2,7 @@
 /**
  * Plugin Name: BB Cart
  * Description: A cart system for Gravity Forms. Includes session and checkout functionality, transaction tracking and reporting.
- * Version: 3.8.35
+ * Version: 3.8.36
  * Requires at least: 5.3
  * Requires PHP: 5.6
  * Author: Spark Web Solutions
@@ -11,7 +11,7 @@
 
 define('BB_CART_DIR', plugin_dir_path(__FILE__));
 define('BB_CART_URL', plugin_dir_url(__FILE__));
-define('BB_CART_VERSION', '3.8.35');
+define('BB_CART_VERSION', '3.8.36');
 
 require_once(BB_CART_DIR.'time.php');
 require_once(BB_CART_DIR.'ia/cpt_.php');
@@ -83,7 +83,20 @@ function bb_cart_start_session() {
 		session_start();
 	}
 
-	// WooCommerce support
+	// Now we try to work around Event Manager idiocy
+	if (is_user_logged_in() && !empty($_SESSION[BB_CART_SESSION_ITEM]['event'])) {
+		foreach ($_SESSION[BB_CART_SESSION_ITEM]['event'] as $event) {
+			$booking = new EM_Booking($event['booking_id']);
+			$booking->person_id = get_current_user_id();
+			$booking->manage_override = true; // Allow user to manage their own booking
+			$booking->save(false);
+		}
+	}
+}
+
+// Keep BB Cart's copy of the WooCommerce cart in step. WooCommerce's cart isn't ready to read until wp_loaded.
+add_action('wp_loaded', 'bb_cart_sync_woocommerce_cart');
+function bb_cart_sync_woocommerce_cart() {
 	if (function_exists('WC')) {
 		$wc_session = WC()->session;
 		if (!is_object($wc_session)) {
@@ -130,7 +143,7 @@ function bb_cart_start_session() {
 									'quantity' => $woo_item['quantity'],
 									'variation_id' => $woo_item['variation_id'],
 									'variation' => $woo_item['variation'],
-									'cart_item_data' => $woo_item['cart_item_data'],
+									'cart_item_data' => isset($woo_item['cart_item_data']) ? $woo_item['cart_item_data'] : null,
 									'fund_code' => $fund_code_id,
 									'transaction_type' => 'purchase',
 									'deductible' => $deductible,
@@ -151,7 +164,7 @@ function bb_cart_start_session() {
 						'quantity' => $woo_item['quantity'],
 						'variation_id' => $woo_item['variation_id'],
 						'variation' => $woo_item['variation'],
-						'cart_item_data' => $woo_item['cart_item_data'],
+						'cart_item_data' => isset($woo_item['cart_item_data']) ? $woo_item['cart_item_data'] : null,
 						'fund_code' => $fund_code_id,
 						'transaction_type' => 'purchase',
 						'deductible' => $deductible,
@@ -159,16 +172,6 @@ function bb_cart_start_session() {
 						'tax' => $woo_item['line_tax'] ?: 0,
 				);
 			}
-		}
-	}
-
-	// Now we try to work around Event Manager idiocy
-	if (is_user_logged_in() && !empty($_SESSION[BB_CART_SESSION_ITEM]['event'])) {
-		foreach ($_SESSION[BB_CART_SESSION_ITEM]['event'] as $event) {
-			$booking = new EM_Booking($event['booking_id']);
-			$booking->person_id = get_current_user_id();
-			$booking->manage_override = true; // Allow user to manage their own booking
-			$booking->save(false);
 		}
 	}
 }
