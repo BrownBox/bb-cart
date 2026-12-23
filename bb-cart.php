@@ -1425,7 +1425,7 @@ function bb_cart_post_purchase_actions($entry, $form){
 						// Add payment details to the entry of the donate form
 						GFAPI::update_entry_property($item['entry_id'], "payment_status", $transaction_status);
 						GFAPI::update_entry_property($item['entry_id'], "payment_amount", $item['price']/100);
-						GFAPI::update_entry_property($item['entry_id'], "payment_date",   $payment_date);
+						GFAPI::update_entry_property($item['entry_id'], "payment_date", $payment_date);
 						GFAPI::update_entry_property($item['entry_id'], "payment_method", $payment_method);
 
 						if ($switched) {
@@ -1442,7 +1442,7 @@ function bb_cart_post_purchase_actions($entry, $form){
 			$entry['payment_method'] = $payment_method;
 			GFAPI::update_entry_property($entry['id'], "payment_amount", $total_amount);
 			GFAPI::update_entry_property($entry['id'], "payment_status", $transaction_status);
-			GFAPI::update_entry_property($entry['id'], "payment_date",   $payment_date);
+			GFAPI::update_entry_property($entry['id'], "payment_date", $payment_date);
 			GFAPI::update_entry_property($entry['id'], "payment_method", $payment_method);
 			gform_update_meta($entry['id'], 'gform_product_info__', $gf_line_items);
 			gform_update_meta($entry['id'], 'gform_product_info_1_', $gf_line_items);
